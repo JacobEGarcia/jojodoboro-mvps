@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>The Gate</title>
+<style>
+  html,body{margin:0;padding:0;background:#101013;height:100%;overflow:hidden;
+    font-family:Georgia,'Times New Roman',serif;color:#e5ddcb;
+    -webkit-user-select:none;user-select:none;touch-action:none}
+  #c{display:block;width:100vw;height:100vh}
+  #hud{position:fixed;top:10px;left:12px;font-size:14px;letter-spacing:.12em;pointer-events:none;text-shadow:0 1px 3px #000}
+  #hud b{color:#9fd4a8}
+  #swap{position:fixed;bottom:18px;right:18px;font:inherit;font-size:14px;letter-spacing:.12em;
+    padding:14px 20px;background:rgba(20,22,26,.7);color:#e5ddcb;border:1px solid #7a6a4f;border-radius:2px}
+  #msg{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:rgba(8,9,12,.85);text-align:center;padding:24px}
+  #msg h1{font-size:32px;font-weight:normal;letter-spacing:.2em;margin:0 0 10px;color:#c96a5a}
+  #msg p{max-width:360px;line-height:1.55;font-size:15px;color:#c8c0ac}
+  #msg button{margin-top:18px;font:inherit;font-size:17px;letter-spacing:.1em;padding:12px 30px;
+    background:transparent;color:#c96a5a;border:1px solid #6a4a3f;border-radius:2px;cursor:pointer}
+  .hidden{display:none !important}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">MEMORIES <b id="mem">0 / 5</b></div>
+<button id="swap">CROSS THE GATE</button>
+<div id="msg">
+  <h1>THE GATE</h1>
+  <p>A boy with one leg of steel walks to the broken red gate. On the other side of it the world
+  is bright, and someone is waiting on the hill.<br><br>
+  He walks on his own. Tap or press SPACE to hop. Press the gate button (or S) to cross between
+  the gray side and the bright side. Memories glow on only one side at a time.
+  Gather all five, then reach the last gate.</p>
+  <button id="start">START WALKING</button>
+</div>
+<script>
+(() => {
+const c=document.getElementById('c'), x=c.getContext('2d');
+const memEl=document.getElementById('mem'), msg=document.getElementById('msg'), startBtn=document.getElementById('start'), swapBtn=document.getElementById('swap');
+let W,H,DPR;
+function size(){ DPR=Math.min(window.devicePixelRatio||1,2);
+  W=c.width=innerWidth*DPR; H=c.height=innerHeight*DPR;
+  c.style.width=innerWidth+'px'; c.style.height=innerHeight+'px'; }
+addEventListener('resize',size); size();
+const rand=(a,b)=>a+Math.random()*(b-a);
+
+const WORLD=2400; // css px per lap
+let game=null;
+function newGame(){
+  // memories: position + which side they glow on (0 gray, 1 bright)
+  const mems=[{x:420,side:1},{x:900,side:0},{x:1330,side:1},{x:1780,side:0},{x:2150,side:1}]
+    .map(m=>({...m,y:0,got:false}));
+  return { t:0, over:false, won:false,
+    px:40, vy:0, air:false, side:0, swapT:0,
+    cam:0, mems, leaves:[], gatePulse:0, count:0 };
+}
+
+addEventListener('keydown',e=>{
+  if(!game||game.over) return;
+  if(e.key===' '||e.key==='ArrowUp'||e.key==='w') hop();
+  if(e.key.toLowerCase()==='s'||e.key==='ArrowDown') swap();
+});
+addEventListener('touchstart',e=>{
+  e.preventDefault();
+  if(!game||game.over) return;
+  const t=e.touches[0];
+  if(t.clientY < innerHeight-90 || t.clientX < innerWidth-160) hop();
+},{passive:false});
+swapBtn.addEventListener('touchstart',e=>{e.preventDefault();e.stopPropagation();swap();},{passive:false});
+swapBtn.addEventListener('click',e=>{e.stopPropagation();swap();});
+
+function hop(){ if(!game.air){ game.air=true; game.vy=-430; } }
+function swap(){
+  if(game.swapT>0) return;
+  game.side=1-game.side; game.swapT=.5; game.gatePulse=1;
+}
+
+startBtn.onclick=()=>{ msg.classList.add('hidden'); game=newGame(); };
+function end(){
+  game.over=true; game.won=true;
+  msg.querySelector('h1').textContent='SHE WAS WAITING';
+  msg.querySelector('p').innerHTML='Five memories in his pocket, he steps through the last gate. The hill is green on both sides now.<br><br>Walk it again?';
+  startBtn.textContent='WALK AGAIN';
+  setTimeout(()=>msg.classList.remove('hidden'),500);
+}
+
+let last=performance.now();
+function frame(now){
+  requestAnimationFrame(frame);
+  const dt=Math.min((now-last)/1000,.05); last=now;
+  x.setTransform(DPR,0,0,DPR,0,0);
+  const cw=W/DPR, ch=H/DPR, ground=ch*.74;
+  if(!game){ return; }
+  const g=game;
+
+  if(!g.over){
+    g.t+=dt;
+    g.swapT=Math.max(0,g.swapT-dt);
+    g.gatePulse=Math.max(0,g.gatePulse-dt*2);
+    // auto-walk
+    const spd=92;
+    g.px+=spd*dt;
+    if(g.air){ g.vy+=1150*dt; g.pyoff=(g.pyoff||0)+g.vy*dt;
+      if(g.pyoff>=0){ g.pyoff=0; g.air=false; } }
+    // camera
+    g.cam+=((g.px-cw*.32)-g.cam)*Math.min(1,dt*4);
+    g.cam=Math.max(0,Math.min(WORLD-cw+120,g.cam));
+    // leaves
+    if(Math.random()<.1) g.leaves.push({x:g.cam+cw+10,y:rand(0,ground),vx:rand(-90,-40),vy:rand(10,40),r:rand(0,6.28),side:g.side});
+    for(let i=g.leaves.length-1;i>=0;i--){ const l=g.leaves[i];
+      l.x+=l.vx*dt; l.y+=l.vy*dt; l.r+=dt*3;
+      if(l.x<g.cam-20||l.y>ch) g.leaves.splice(i,1); }
+    // memories
+    for(const m of g.mems){
+      if(!m.got && m.side===g.side && Math.abs(m.x-g.px)<30){
+        m.got=true; g.count++; memEl.textContent=g.count+' / 5'; g.gatePulse=1;
+      }
+    }
+    if(g.px>=WORLD-60){
+      if(g.count>=5){ end(); return; }
+      g.px=40; g.cam=0; // loop until all memories found
+    }
+  }
+
+  const bright=g.side===1;
+  // sky
+  const sky=x.createLinearGradient(0,0,0,ground);
+  if(bright){ sky.addColorStop(0,'#274f86'); sky.addColorStop(.7,'#7fa6c9'); sky.addColorStop(1,'#cfe0d8'); }
+  else { sky.addColorStop(0,'#23252e'); sky.addColorStop(.7,'#4a4a52'); sky.addColorStop(1,'#6b6258'); }
+  x.fillStyle=sky; x.fillRect(0,0,cw,ground+2);
+  // sun / moon cloud
+  x.save(); x.translate(cw*.62, ch*.18);
+  if(bright){
+    x.fillStyle='rgba(255,255,250,.9)';
+    for(const [ox,oy,r] of [[0,0,46],[-44,10,30],[44,12,34],[0,20,40]]){ x.beginPath(); x.arc(ox,oy,r,0,6.28); x.fill(); }
+  } else {
+    x.fillStyle='rgba(200,200,210,.35)';
+    for(const [ox,oy,r] of [[0,0,40],[-36,8,26],[38,10,30]]){ x.beginPath(); x.arc(ox,oy,r,0,6.28); x.fill(); }
+  }
+  x.restore();
+  // hill
+  x.fillStyle=bright?'#3f7a3c':'#3a3d3a';
+  x.beginPath(); x.moveTo(0,ground);
+  x.quadraticCurveTo(cw*.5,ground-90,cw,ground-30);
+  x.lineTo(cw,ground); x.closePath(); x.fill();
+  // ground strip
+  x.fillStyle=bright?'#356532':'#2e2f2c';
+  x.fillRect(0,ground,cw,ch-ground);
+  x.strokeStyle='rgba(0,0,0,.25)'; x.beginPath(); x.moveTo(0,ground); x.lineTo(cw,ground); x.stroke();
+
+  x.save(); x.translate(-g.cam,0);
+  // scattered old TVs
+  for(let i=380;i<WORLD;i+=520){
+    x.save(); x.translate(i,ground-16);
+    x.fillStyle=bright?'#5c564a':'#3c3a38';
+    x.fillRect(-15,-26,30,26);
+    x.fillStyle=bright?'rgba(140,190,150,.8)':'rgba(120,130,140,.5)';
+    x.fillRect(-11,-22,22,16);
+    x.fillStyle='rgba(255,255,255,.25)'; x.fillRect(-11,-22,22,4);
+    x.restore();
+  }
+  // broken red gates along the path
+  for(let i=300;i<WORLD;i+=600){
+    const last_= i>=WORLD-300;
+    x.save(); x.translate(i,ground);
+    const glow=g.gatePulse>0&&Math.abs(i-g.px)<80?g.gatePulse:0;
+    x.fillStyle=last_||glow>0?'#b03a30':'#6a4a44';
+    x.fillRect(-26,-104,10,104); x.fillRect(16,-104,10,104);
+    x.save(); x.rotate(-.06); x.fillRect(-34,-110,76,12); x.restore();
+    if(last_&&g.count>=5){
+      x.fillStyle=`rgba(255,190,150,${.3+.2*Math.sin(g.t*4)})`;
+      x.fillRect(-16,-104,32,104);
+    }
+    x.restore();
+  }
+  // glowing girl on the hill (far, in bright side)
+  if(bright){
+    x.save(); x.translate(cw*.62+g.cam, ground-108);
+    x.globalAlpha=.55+.3*Math.sin(g.t*2);
+    x.fillStyle='#fffef4';
+    x.beginPath(); x.moveTo(-7,40); x.quadraticCurveTo(-5,8,-3,4); x.lineTo(3,4); x.quadraticCurveTo(5,8,7,40); x.closePath(); x.fill();
+    x.beginPath(); x.arc(0,-2,5,0,6.28); x.fill();
+    x.restore();
+  }
+  // memories
+  for(const m of g.mems){
+    if(m.got||m.side!==g.side) continue;
+    const y=ground-46+Math.sin(g.t*3+m.x)*6;
+    const grd=x.createRadialGradient(m.x,y,2,m.x,y,22);
+    grd.addColorStop(0,bright?'rgba(255,250,220,.95)':'rgba(160,220,255,.9)');
+    grd.addColorStop(1,'rgba(255,255,255,0)');
+    x.fillStyle=grd; x.beginPath(); x.arc(m.x,y,22,0,6.28); x.fill();
+    x.fillStyle=bright?'#fff6d8':'#bfe2ff';
+    x.save(); x.translate(m.x,y); x.rotate(g.t+m.x);
+    x.fillRect(-4,-4,8,8); x.restore();
+  }
+  // leaves
+  for(const l of g.leaves){
+    x.save(); x.translate(l.x,l.y); x.rotate(l.r);
+    x.fillStyle=l.side?'rgba(150,190,90,.7)':'rgba(160,140,90,.5)';
+    x.beginPath(); x.ellipse(0,0,5,2.4,0,0,6.28); x.fill(); x.restore();
+  }
+  // the boy
+  const bob=Math.sin(g.t*9)*2;
+  x.save(); x.translate(g.px, ground+(g.pyoff||0));
+  x.fillStyle='rgba(0,0,0,.3)'; x.beginPath(); x.ellipse(0,2-g.pyoff||2,12,3.6,0,0,6.28); x.fill();
+  x.translate(0,-38+bob*.4);
+  // jacket
+  x.fillStyle='#8a3a34';
+  x.beginPath(); x.moveTo(-8,2); x.lineTo(8,2); x.lineTo(7,20); x.lineTo(-7,20); x.closePath(); x.fill();
+  // head + white hair
+  x.fillStyle='#d8c4ae'; x.beginPath(); x.arc(0,-6,6.4,0,6.28); x.fill();
+  x.fillStyle='#e8e6da';
+  x.beginPath(); x.arc(0,-9,7,3.2,6.2); x.quadraticCurveTo(9,-12,2,-14); x.fill();
+  // legs: one flesh, one steel
+  const sw=Math.sin(g.t*9);
+  x.strokeStyle='#c9a890'; x.lineWidth=3.4; x.lineCap='round';
+  x.beginPath(); x.moveTo(-3,20); x.lineTo(-3+sw*5,34); x.stroke();
+  x.strokeStyle='#b9c2c6'; x.lineWidth=3;
+  x.beginPath(); x.moveTo(4,20); x.lineTo(4-sw*5,30); x.lineTo(4-sw*5+2,35); x.stroke();
+  x.strokeStyle='#e8eef0'; x.lineWidth=1;
+  x.beginPath(); x.moveTo(4,22); x.lineTo(4-sw*5+1,32); x.stroke();
+  x.restore();
+  x.restore();
+
+  // side swap flash
+  if(g.swapT>0){
+    x.fillStyle=`rgba(255,255,255,${g.swapT*.7})`; x.fillRect(0,0,cw,ch);
+  }
+  // vignette
+  const vg=x.createRadialGradient(cw/2,ch/2,ch*.45,cw/2,ch/2,ch*.95);
+  vg.addColorStop(0,'rgba(0,0,0,0)'); vg.addColorStop(1,bright?'rgba(10,20,40,.35)':'rgba(0,0,0,.5)');
+  x.fillStyle=vg; x.fillRect(0,0,cw,ch);
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

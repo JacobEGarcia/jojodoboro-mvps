@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Black Lodge</title>
+<style>
+  html,body{margin:0;padding:0;background:#050607;height:100%;overflow:hidden;
+    font-family:Georgia,'Times New Roman',serif;color:#cfd6cc;
+    -webkit-user-select:none;user-select:none;touch-action:none}
+  #c{display:block;width:100vw;height:100vh}
+  #hud{position:fixed;top:10px;left:12px;font-size:14px;letter-spacing:.1em;pointer-events:none;text-shadow:0 1px 3px #000}
+  #hud b{color:#ffb1a0}
+  #msg{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:rgba(4,5,6,.86);text-align:center;padding:24px}
+  #msg h1{font-size:30px;font-weight:normal;letter-spacing:.18em;margin:0 0 10px;color:#c9403a}
+  #msg p{max-width:340px;line-height:1.5;font-size:15px;color:#b9c2b4}
+  #msg button{margin-top:18px;font:inherit;font-size:17px;letter-spacing:.1em;padding:12px 30px;
+    background:transparent;color:#c9403a;border:1px solid #6a2c28;border-radius:2px;cursor:pointer}
+  .hidden{display:none !important}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">LIGHT <b id="batt"></b><br>DISTANCE <b id="dist"></b></div>
+<div id="msg">
+  <h1>BLACK LODGE</h1>
+  <p>She waits at the elevator at the end of the hall. The hair is already in the walls.<br><br>
+  Move with WASD, arrow keys, or by dragging. Aim the light with your finger or mouse.
+  The beam burns the hair back but eats the battery. Grab loose batteries.
+  Reach the red door. Do not let the hair touch her.</p>
+  <button id="start">STEP INTO THE HALL</button>
+</div>
+<script>
+(() => {
+const c = document.getElementById('c'), x = c.getContext('2d');
+const battEl = document.getElementById('batt'), distEl = document.getElementById('dist');
+const msg = document.getElementById('msg'), startBtn = document.getElementById('start');
+let W,H,DPR;
+function size(){ DPR=Math.min(window.devicePixelRatio||1,2);
+  W=c.width=innerWidth*DPR; H=c.height=innerHeight*DPR;
+  c.style.width=innerWidth+'px'; c.style.height=innerHeight+'px'; }
+addEventListener('resize',size); size();
+const rand=(a,b)=>a+Math.random()*(b-a);
+
+let game=null;
+const HALL=2600; // world length in css px
+function newGame(){
+  return { t:0, over:false, won:false,
+    px: 60, py: H/DPR/2,        // world coords (css px)
+    cam: 0,
+    batt: 1,
+    aimX: 1, aimY: 0,
+    tendrils: [],                // {x,y,life,seed,hp}
+    bats: [{x:700,y:0},{x:1400,y:0},{x:2100,y:0}].map(b=>({x:b.x,y:rand(80,H/DPR-80)})),
+    parts: [],
+    spawnCD: .5,
+    flicker: 0, red: 0,
+  };
+}
+
+let keys={}, pointer={x:0,y:0,active:false};
+addEventListener('keydown',e=>keys[e.key.toLowerCase()]=1);
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=0);
+function setP(e){ const t=e.touches?e.touches[0]:e; pointer.x=t.clientX; pointer.y=t.clientY; pointer.active=true; }
+addEventListener('touchstart',e=>{e.preventDefault();setP(e);},{passive:false});
+addEventListener('touchmove',e=>{e.preventDefault();setP(e);},{passive:false});
+addEventListener('mousemove',setP);
+
+startBtn.onclick=()=>{ msg.classList.add('hidden'); game=newGame(); };
+function end(won){
+  game.over=true; game.won=won;
+  msg.querySelector('h1').textContent = won ? 'SHE GOT ON' : 'IT TOOK THE HALL';
+  msg.querySelector('p').innerHTML = won
+    ? 'The doors closed on the hair and the red light. Floor by floor, she rides up out of the lodge.<br><br>Walk it again?'
+    : 'The hair reached her sleeve, then her wrist, then the light went out.<br><br>Walk it again?';
+  startBtn.textContent='GO BACK IN';
+  setTimeout(()=>msg.classList.remove('hidden'),600);
+}
+
+function hairBurst(px,py,n){
+  for(let i=0;i<n;i++) game.parts.push({x:px,y:py,vx:rand(-60,60),vy:rand(-60,60),life:rand(.4,.9)});
+}
+
+let last=performance.now();
+function frame(now){
+  requestAnimationFrame(frame);
+  const dt=Math.min((now-last)/1000,.05); last=now;
+  x.setTransform(DPR,0,0,DPR,0,0);
+  const cw=W/DPR, ch=H/DPR;
+  x.fillStyle='#050607'; x.fillRect(0,0,cw,ch);
+  if(!game) return;
+  const g=game;
+
+  if(!g.over){
+    g.t+=dt;
+    // movement
+    let mx=(keys['d']||keys['arrowright']?1:0)-(keys['a']||keys['arrowleft']?1:0);
+    let my=(keys['s']||keys['arrowdown']?1:0)-(keys['w']||keys['arrowup']?1:0);
+    if(pointer.active && !mx && !my){
+      const wx = pointer.x + g.cam, wy = pointer.y;
+      const dx = wx-g.px, dy = wy-g.py, d=Math.hypot(dx,dy);
+      if(d>26){ mx=dx/d; my=dy/d; } else { mx=0; my=0; }
+    }
+    const spd=170;
+    g.px=Math.max(20,Math.min(HALL-40,g.px+mx*spd*dt));
+    g.py=Math.max(46,Math.min(ch-46,g.py+my*spd*dt));
+    // aim follows pointer relative to screen pos
+    const sx = g.px-g.cam, sy=g.py;
+    let ax = pointer.x-sx, ay=pointer.y-sy;
+    if(Math.hypot(ax,ay)<8){ ax=g.aimX; ay=g.aimY; }
+    const ad=Math.hypot(ax,ay)||1; g.aimX=ax/ad; g.aimY=ay/ad;
+    // camera
+    g.cam += ((g.px-cw*.38)-g.cam)*Math.min(1,dt*5);
+    g.cam=Math.max(0,Math.min(HALL-cw, g.cam));
+    // battery
+    g.batt=Math.max(0,g.batt-dt/26);
+    g.flicker = g.batt<.2 ? Math.max(0,Math.sin(g.t*30))*((.2-g.batt)*3) : 0;
+    // pickups
+    for(let i=g.bats.length-1;i>=0;i--){
+      const b=g.bats[i];
+      if(Math.hypot(b.x-g.px,b.y-g.py)<26){ g.bats.splice(i,1); g.batt=Math.min(1,g.batt+.4); hairBurst(b.x,b.y,8); }
+    }
+    // spawn tendrils ahead and around
+    g.spawnCD-=dt;
+    if(g.spawnCD<=0){
+      g.spawnCD=Math.max(.5,1.5-g.t*.006)*rand(.6,1.3);
+      const ahead = g.px + rand(200,700);
+      if(ahead<HALL-80)
+        g.tendrils.push({x:ahead, y:Math.random()<.5?rand(30,90):rand(ch-90,ch-30), hp:1, seed:rand(0,6.28), grow:0});
+    }
+    // tendrils creep toward player
+    const beamOn = g.batt>0;
+    for(let i=g.tendrils.length-1;i>=0;i--){
+      const t=g.tendrils[i];
+      t.grow=Math.min(1,t.grow+dt*.5);
+      const dx=g.px-t.x, dy=g.py-t.y, d=Math.hypot(dx,dy)||1;
+      // does the beam cover it?
+      let lit=false;
+      if(beamOn){
+        const dot=(dx/d)*g.aimX+(dy/d)*g.aimY;
+        if(dot>.82 && d<340) lit=true;
+      }
+      if(lit){
+        t.hp-=dt*.9; t.x-=dx/d*30*dt; t.y-=dy/d*30*dt;
+        if(Math.random()<.3) hairBurst(t.x,t.y,1);
+        if(t.hp<=0){ g.tendrils.splice(i,1); hairBurst(t.x,t.y,10); continue; }
+      } else {
+        const cr=(26+g.t*.5)*dt;
+        t.x+=dx/d*cr; t.y+=dy/d*cr;
+      }
+      if(d<24){ end(false); return; }
+    }
+    // win
+    if(g.px>=HALL-90){ end(true); return; }
+  }
+
+  // ---- draw world ----
+  x.save(); x.translate(-g.cam,0);
+  // hall floor/walls
+  x.fillStyle='#0a0c0a'; x.fillRect(g.cam,0,cw,ch);
+  x.fillStyle='#111410'; x.fillRect(g.cam,ch*.08,cw,ch*.84);
+  // checkered floor
+  x.save(); x.beginPath(); x.rect(g.cam,ch*.42,cw,ch*.3); x.clip();
+  for(let i=Math.floor(g.cam/36)*36;i<g.cam+cw;i+=36)
+    for(let j=0;j<3;j++){
+      if(((i/36)+j)%2===0){ x.fillStyle='rgba(70,60,60,.16)'; x.fillRect(i,ch*.42+j*ch*.1,36,ch*.1); }
+    }
+  x.restore();
+  // skirting + doors
+  for(let i=Math.floor(g.cam/300)*300;i<g.cam+cw;i+=300){
+    x.fillStyle='#151a15'; x.fillRect(i+40,ch*.1,90,ch*.3);
+    x.fillStyle='#0d0f0c'; x.fillRect(i+48,ch*.11,74,ch*.28);
+    x.fillStyle='rgba(180,60,50,.25)'; x.fillRect(i+118,ch*.12,4,10);
+  }
+  // graffiti
+  x.save(); x.translate(620,ch*.2); x.rotate(-.05);
+  x.fillStyle='rgba(190,200,190,.28)'; x.font='italic 26px Georgia'; x.fillText('Black Lodge',0,0); x.restore();
+  // elevator (red door)
+  x.fillStyle='#1c0d0d'; x.fillRect(HALL-70,ch*.18,56,ch*.5);
+  const pulse=.5+.5*Math.sin(g.t*3);
+  x.fillStyle=`rgba(220,60,50,${.5+.4*pulse})`; x.fillRect(HALL-64,ch*.2,44,ch*.46);
+  x.fillStyle='rgba(255,120,100,.9)'; x.font='12px Georgia'; x.fillText('LIFT',HALL-58,ch*.16);
+  // batteries
+  for(const b of g.bats){
+    x.fillStyle='#2c3a2c'; x.fillRect(b.x-7,b.y-4,14,9);
+    x.fillStyle='#8fae7f'; x.fillRect(b.x-7,b.y-4,5,9);
+    x.fillStyle=`rgba(180,255,170,${.3+.3*Math.sin(g.t*4+b.x)})`;
+    x.beginPath(); x.arc(b.x,b.y,12,0,6.28); x.fill();
+  }
+  // tendrils (hair)
+  for(const t of g.tendrils){
+    x.save(); x.translate(t.x,t.y);
+    x.strokeStyle=`rgba(12,10,14,${.55+.45*t.grow})`; x.lineWidth=2.2;
+    const L=(18+70*t.grow)*(t.hp*.6+.4);
+    for(let s=0;s<5;s++){
+      x.beginPath(); x.moveTo(0,0);
+      let ax=0,ay=0,a=t.seed+s*1.26;
+      for(let k=0;k<4;k++){
+        a+=Math.sin(g.t*2+t.seed+k+s)*.5;
+        ax+=Math.cos(a)*L/4; ay+=Math.sin(a)*L/4;
+        x.lineTo(ax,ay);
+      }
+      x.stroke();
+    }
+    x.fillStyle='#0c0a0e'; x.beginPath(); x.arc(0,0,7*t.grow+2,0,6.28); x.fill();
+    x.restore();
+  }
+  // particles
+  for(let i=g.parts.length-1;i>=0;i--){
+    const p=g.parts[i]; p.x+=p.vx*dt; p.y+=p.vy*dt; p.life-=dt;
+    if(p.life<=0){ g.parts.splice(i,1); continue; }
+    x.globalAlpha=p.life; x.fillStyle='#3a2f35'; x.fillRect(p.x,p.y,2.4,2.4);
+  }
+  x.globalAlpha=1;
+  // girl in white dress
+  x.save(); x.translate(g.px,g.py);
+  x.fillStyle='rgba(0,0,0,.4)'; x.beginPath(); x.ellipse(0,16,12,4,0,0,6.28); x.fill();
+  x.fillStyle='#ddd8ce';
+  x.beginPath(); x.moveTo(-9,14); x.quadraticCurveTo(-7,-4,-4,-7); x.lineTo(4,-7); x.quadraticCurveTo(7,-4,9,14); x.closePath(); x.fill();
+  x.fillStyle='#d8c4ae'; x.beginPath(); x.arc(0,-12,6,0,6.28); x.fill();
+  x.strokeStyle='#141014'; x.lineWidth=2.4;
+  for(let s=-1;s<=1;s++){ x.beginPath(); x.moveTo(s*4,-14); x.quadraticCurveTo(s*7+Math.sin(g.t*3+s)*2,0,s*5,10); x.stroke(); }
+  x.restore();
+  x.restore();
+
+  // darkness + flashlight cone
+  x.save();
+  const sx=g.px-g.cam, sy=g.py;
+  const beamLen=340*(g.batt>0?1:0);
+  const off=document.createElement('canvas'); // cheap: draw darkness with hole
+  // darkness overlay
+  x.fillStyle='rgba(2,3,3,.93)';
+  x.beginPath(); x.rect(0,0,cw,ch);
+  // cut beam + small halo using composite
+  x.save();
+  x.globalCompositeOperation='destination-out';
+  const ang=Math.atan2(g.aimY,g.aimX);
+  if(g.batt>0){
+    const fl=1-g.flicker*Math.random();
+    const grd=x.createRadialGradient(sx,sy,10,sx,sy,beamLen*fl);
+    grd.addColorStop(0,'rgba(0,0,0,.95)'); grd.addColorStop(1,'rgba(0,0,0,0)');
+    x.fillStyle=grd;
+    x.beginPath(); x.moveTo(sx,sy);
+    x.arc(sx,sy,beamLen*fl,ang-.22,ang+.22); x.closePath(); x.fill();
+  }
+  const halo=x.createRadialGradient(sx,sy,4,sx,sy,60);
+  halo.addColorStop(0,'rgba(0,0,0,.8)'); halo.addColorStop(1,'rgba(0,0,0,0)');
+  x.fillStyle=halo; x.beginPath(); x.arc(sx,sy,60,0,6.28); x.fill();
+  x.restore();
+  // tint beam warm
+  if(g.batt>0){
+    x.globalCompositeOperation='overlay';
+    x.fillStyle=`rgba(255,220,180,${.12*(1-g.flicker)})`;
+    x.beginPath(); x.moveTo(sx,sy); x.arc(sx,sy,beamLen,ang-.22,ang+.22); x.closePath(); x.fill();
+    x.globalCompositeOperation='source-over';
+  }
+  // red danger vignette when tendrils close
+  let near=1e9;
+  for(const t of g.tendrils){ const d=Math.hypot(t.x-g.px,t.y-g.py); if(d<near) near=d; }
+  if(near<160 && !g.over){
+    const vg=x.createRadialGradient(cw/2,ch/2,ch*.3,cw/2,ch/2,ch*.75);
+    vg.addColorStop(0,'rgba(160,30,25,0)'); vg.addColorStop(1,`rgba(160,30,25,${.35*(1-near/160)})`);
+    x.fillStyle=vg; x.fillRect(0,0,cw,ch);
+  }
+  x.restore();
+
+  battEl.textContent=Math.round(g.batt*100)+'%';
+  battEl.style.color=g.batt>.3?'#ffb1a0':'#e04a3a';
+  distEl.textContent=Math.max(0,Math.round((HALL-90-g.px)/10))+'m';
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

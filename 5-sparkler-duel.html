@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Sparkler Duel</title>
+<style>
+  html,body{margin:0;padding:0;background:#0b0d12;height:100%;overflow:hidden;
+    font-family:Georgia,'Times New Roman',serif;color:#e8ddc8;
+    -webkit-user-select:none;user-select:none;touch-action:none}
+  #c{display:block;width:100vw;height:100vh}
+  #hud{position:fixed;top:10px;left:12px;font-size:15px;letter-spacing:.08em;pointer-events:none;text-shadow:0 1px 3px #000}
+  #hud b{color:#ffd27a}
+  #msg{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:rgba(6,7,11,.82);text-align:center;padding:24px}
+  #msg h1{font-size:30px;font-weight:normal;letter-spacing:.14em;margin:0 0 10px;color:#ffd27a}
+  #msg p{max-width:340px;line-height:1.5;font-size:15px;color:#cfc4ac}
+  #msg button{margin-top:18px;font:inherit;font-size:17px;letter-spacing:.1em;padding:12px 30px;
+    background:transparent;color:#ffd27a;border:1px solid #8a6a3f;border-radius:2px;cursor:pointer}
+  .hidden{display:none !important}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">SPARK <b id="spark"></b><br>PARRIES <b id="score">0</b> &nbsp; BEST <b id="best">0</b></div>
+<div id="msg">
+  <h1>SPARKLER DUEL</h1>
+  <p>Night festival. Masked spirits fling embers at your sparkler.<br><br>
+  Drag anywhere to move. Tap the right side to swing and knock embers back.
+  Every parry feeds your spark. Every hit eats it. Catch falling fresh sparklers to stay lit.
+  When your spark dies, the night wins.</p>
+  <button id="start">LIGHT UP</button>
+</div>
+<script>
+(() => {
+const c = document.getElementById('c'), x = c.getContext('2d');
+const sparkEl = document.getElementById('spark'), scoreEl = document.getElementById('score'), bestEl = document.getElementById('best');
+const msg = document.getElementById('msg'), startBtn = document.getElementById('start');
+let W, H, DPR;
+function size(){ DPR = Math.min(window.devicePixelRatio||1, 2);
+  W = c.width = innerWidth*DPR; H = c.height = innerHeight*DPR;
+  c.style.width = innerWidth+'px'; c.style.height = innerHeight+'px'; }
+addEventListener('resize', size); size();
+
+const rand = (a,b)=>a+Math.random()*(b-a);
+let best = +(localStorage.getItem('sparkler-best')||0); bestEl.textContent = best;
+
+let game = null;
+function newGame(){
+  return {
+    t: 0, over: false, won: false,
+    py: H*0.5, px: W*0.22,          // player
+    spark: 1,                        // 0..1
+    score: 0,
+    swing: 0, swingCD: 0,            // swing anim, cooldown
+    embers: [],                      // hostile {x,y,vx,vy,r,spin}
+    parried: [],                     // returning embers
+    spirits: [],                     // {x,y,cd,mask}
+    pickups: [],                     // fresh sparklers {x,y,vy}
+    parts: [],                       // particles
+    spawnCD: 1.2, pickupCD: 6,
+    shake: 0,
+    lanterns: Array.from({length:7},(_,i)=>({x:(i+0.5)/7, s:rand(0,6.28)})),
+  };
+}
+
+function burst(px,py,n,col,spd){
+  for(let i=0;i<n;i++){ const a=rand(0,6.28), v=rand(.2,1)*spd;
+    game.parts.push({x:px,y:py,vx:Math.cos(a)*v,vy:Math.sin(a)*v-.4,life:rand(.4,1),max:1,col}); }
+}
+
+let pointer = {x:W/2,y:H/2,down:false,moved:false};
+function setPointer(e){
+  const t = e.touches ? e.touches[0] : e;
+  pointer.x = t.clientX*DPR; pointer.y = t.clientY*DPR; pointer.moved = true;
+}
+addEventListener('touchstart', e=>{ e.preventDefault(); setPointer(e); if(game&&!game.over) swing(); }, {passive:false});
+addEventListener('touchmove',  e=>{ e.preventDefault(); setPointer(e); }, {passive:false});
+addEventListener('mousemove', setPointer);
+addEventListener('mousedown', e=>{ setPointer(e); if(game&&!game.over) swing(); });
+
+function swing(){
+  if(game.swingCD>0) return;
+  game.swing = 1; game.swingCD = .38;
+  burst(game.px+70*DPR, game.py, 10, '#ffd27a', 3*DPR);
+}
+
+startBtn.onclick = ()=>{ msg.classList.add('hidden'); game = newGame(); };
+function end(won){
+  game.over = true; game.won = won;
+  if(game.score>best){ best=game.score; localStorage.setItem('sparkler-best',best); bestEl.textContent=best; }
+  msg.querySelector('h1').textContent = won ? 'DAWN COMES' : 'THE NIGHT WINS';
+  msg.querySelector('p').innerHTML =
+    (won ? 'You held the spark until the festival lanterns burned out. ' : 'Your sparkler went dark. ')+
+    `Parries: <b style="color:#ffd27a">${game.score}</b> &nbsp; Best: ${best}<br><br>Tap below to light another.`;
+  startBtn.textContent = 'RELIGHT';
+  setTimeout(()=>msg.classList.remove('hidden'), 500);
+}
+
+const masks = [
+  g=>{ // rabbit
+    g.beginPath(); g.ellipse(0,0,16,19,0,0,6.28); g.fillStyle='#e9e2d4'; g.fill();
+    g.beginPath(); g.ellipse(-6,-24,4.5,13,-.2,0,6.28); g.ellipse(7,-24,4.5,13,.2,0,6.28); g.fill();
+    g.fillStyle='#1a1c22'; g.beginPath(); g.arc(-6,-3,2.6,0,6.28); g.arc(6,-3,2.6,0,6.28); g.fill();
+    g.strokeStyle='#1a1c22'; g.lineWidth=1.6; g.beginPath(); g.moveTo(-3,7); g.quadraticCurveTo(0,10,3,7); g.stroke(); },
+  g=>{ // cat
+    g.beginPath(); g.moveTo(-14,-8); g.lineTo(-11,-22); g.lineTo(-2,-12); g.lineTo(11,-22); g.lineTo(14,-8);
+    g.ellipse(0,0,15,16,0,-.4,3.55); g.closePath(); g.fillStyle='#20232b'; g.fill();
+    g.fillStyle='#e9e2d4'; g.beginPath(); g.arc(-6,-2,2.4,0,6.28); g.arc(6,-2,2.4,0,6.28); g.fill();
+    g.strokeStyle='#e9e2d4'; g.lineWidth=1.4; g.beginPath(); g.moveTo(-4,8); g.lineTo(4,8); g.stroke(); },
+  g=>{ // chick
+    g.beginPath(); g.ellipse(0,0,15,17,0,0,6.28); g.fillStyle='#e8c33f'; g.fill();
+    g.fillStyle='#1a1c22'; g.beginPath(); g.arc(-5,-4,2.4,0,6.28); g.arc(6,-4,2.4,0,6.28); g.fill();
+    g.beginPath(); g.moveTo(-4,4); g.lineTo(5,4); g.lineTo(0,10); g.closePath(); g.fillStyle='#c96a2c'; g.fill(); },
+];
+
+let last = performance.now();
+function frame(now){
+  requestAnimationFrame(frame);
+  const dt = Math.min((now-last)/1000, .05); last = now;
+  x.setTransform(1,0,0,1,0,0);
+  // night sky
+  const sky = x.createLinearGradient(0,0,0,H);
+  sky.addColorStop(0,'#0b0d12'); sky.addColorStop(.6,'#14131c'); sky.addColorStop(1,'#241d22');
+  x.fillStyle = sky; x.fillRect(0,0,W,H);
+  // lantern string
+  x.save(); x.globalAlpha=.9;
+  const lant = game ? game.lanterns : [{x:.15,s:1},{x:.5,s:3},{x:.85,s:5}];
+  x.strokeStyle='rgba(120,90,60,.5)'; x.lineWidth=1.5*DPR;
+  x.beginPath(); x.moveTo(0,H*.1);
+  x.quadraticCurveTo(W/2,H*.2,W,H*.1); x.stroke();
+  for(const L of lant){
+    const lx=L.x*W, ly=H*.1+Math.sin(L.x*3.14)*H*.1;
+    const gl = .7+.3*Math.sin((game?game.t:now/1000)*2+L.s);
+    x.fillStyle=`rgba(255,170,90,${.25*gl})`; x.beginPath(); x.arc(lx,ly+14*DPR,26*DPR,0,6.28); x.fill();
+    x.fillStyle='#c96a2c'; x.beginPath(); x.ellipse(lx,ly+10*DPR,8*DPR,10*DPR,0,0,6.28); x.fill();
+    x.fillStyle='rgba(255,210,140,.9)'; x.beginPath(); x.ellipse(lx,ly+10*DPR,3*DPR,7*DPR,0,0,6.28); x.fill();
+  }
+  x.restore();
+  // ground
+  x.fillStyle='#191720'; x.fillRect(0,H*.82,W,H*.18);
+  x.strokeStyle='rgba(232,221,200,.06)';
+  for(let i=0;i<5;i++){ x.beginPath(); x.moveTo(0,H*(.84+i*.035)); x.lineTo(W,H*(.84+i*.035)); x.stroke(); }
+
+  if(!game){ return; }
+  const g = game;
+  if(g.over){ drawParticles(dt); return; }
+  g.t += dt;
+
+  // movement
+  if(pointer.moved){ const target = Math.max(H*.3, Math.min(H*.78, pointer.y));
+    g.py += (target-g.py)*Math.min(1, dt*8); }
+  // spark drain
+  g.spark -= dt/38;
+  if(g.spark<=0){ g.spark=0; end(false); }
+  // swing timers
+  g.swingCD = Math.max(0, g.swingCD-dt);
+  g.swing = Math.max(0, g.swing-dt*4);
+
+  // spawn spirits + embers
+  g.spawnCD -= dt;
+  if(g.spawnCD<=0){
+    g.spawnCD = Math.max(.8, 2.4 - g.t*.015) * rand(.7,1.3);
+    const m = Math.floor(rand(0,3));
+    g.spirits.push({x:W+60*DPR, y:rand(H*.32,H*.74), cd:rand(.3,.9), mask:m, bob:rand(0,6.28)});
+  }
+  g.pickupCD -= dt;
+  if(g.pickupCD<=0){ g.pickupCD = rand(7,11);
+    g.pickups.push({x:rand(W*.35,W*.9), y:-20*DPR, vy:rand(60,90)*DPR}); }
+
+  // spirits fire
+  for(let i=g.spirits.length-1;i>=0;i--){
+    const s = g.spirits[i];
+    s.x -= 26*DPR*dt; s.bob += dt*2;
+    s.cd -= dt;
+    if(s.cd<=0){
+      s.cd = Math.max(1.1, 2.6 - g.t*.02)*rand(.8,1.2);
+      const dx = g.px-s.x, dy = g.py-s.y, d = Math.hypot(dx,dy)||1;
+      const spd = rand(170,230)*DPR*(1+g.t*.004);
+      g.embers.push({x:s.x,y:s.y,vx:dx/d*spd,vy:dy/d*spd,r:6*DPR,spin:rand(0,6.28)});
+    }
+    if(s.x<-60*DPR) g.spirits.splice(i,1);
+  }
+
+  // swing hit arc
+  const reach = 95*DPR, swinging = g.swing>.35;
+
+  // embers
+  for(let i=g.embers.length-1;i>=0;i--){
+    const e = g.embers[i];
+    e.x += e.vx*dt; e.y += e.vy*dt; e.spin += dt*9;
+    const dx = e.x-g.px, dy = e.y-g.py, d = Math.hypot(dx,dy);
+    if(swinging && d<reach && dx>-20*DPR){
+      // parry!
+      g.embers.splice(i,1);
+      g.parried.push({x:e.x,y:e.y,vx:-e.vx*1.4+rand(-40,40)*DPR,vy:-e.vy*1.4+rand(-60,0)*DPR,life:1.2});
+      g.score++; scoreEl.textContent = g.score;
+      g.spark = Math.min(1, g.spark+.045);
+      g.shake = .35;
+      burst(e.x,e.y,16,'#ffd27a',4*DPR); burst(e.x,e.y,6,'#ff9a5a',3*DPR);
+      continue;
+    }
+    if(d<26*DPR){
+      g.embers.splice(i,1);
+      g.spark -= .13; g.shake = .8;
+      burst(g.px,g.py,22,'#c9552e',5*DPR);
+      if(g.spark<=0){ g.spark=0; end(false); }
+      continue;
+    }
+    if(e.x<-40*DPR||e.y>H+40*DPR||e.y<-40*DPR) g.embers.splice(i,1);
+  }
+  // parried embers can kill spirits
+  for(let i=g.parried.length-1;i>=0;i--){
+    const p = g.parried[i];
+    p.x += p.vx*dt; p.y += p.vy*dt; p.vy += 300*DPR*dt; p.life -= dt;
+    for(let j=g.spirits.length-1;j>=0;j--){
+      const s = g.spirits[j];
+      if(Math.hypot(p.x-s.x,p.y-s.y)<26*DPR){
+        g.spirits.splice(j,1); burst(s.x,s.y,20,'#e9e2d4',4*DPR);
+        g.score++; scoreEl.textContent=g.score; p.life=0; break;
+      }
+    }
+    if(p.life<=0||p.y>H+30*DPR) g.parried.splice(i,1);
+  }
+  // pickups
+  for(let i=g.pickups.length-1;i>=0;i--){
+    const p = g.pickups[i];
+    p.y += p.vy*dt;
+    if(Math.hypot(p.x-g.px,p.y-g.py)<40*DPR){
+      g.pickups.splice(i,1); g.spark = Math.min(1, g.spark+.35);
+      burst(g.px,g.py,24,'#ffd27a',5*DPR);
+      continue;
+    }
+    if(p.y>H*.8) g.pickups.splice(i,1);
+  }
+
+  drawParticles(dt);
+
+  // shake
+  g.shake = Math.max(0, g.shake-dt*2.2);
+  const shx = g.shake ? rand(-1,1)*g.shake*8*DPR : 0, shy = g.shake ? rand(-1,1)*g.shake*8*DPR : 0;
+  x.save(); x.translate(shx,shy);
+
+  // player: girl silhouette in yukata
+  x.save(); x.translate(g.px, g.py);
+  const glow = x.createRadialGradient(0,0,0,0,0,120*DPR);
+  glow.addColorStop(0,`rgba(255,190,110,${.22*g.spark})`); glow.addColorStop(1,'rgba(255,190,110,0)');
+  x.fillStyle=glow; x.beginPath(); x.arc(0,0,120*DPR,0,6.28); x.fill();
+  x.fillStyle='#232028';
+  x.beginPath(); x.moveTo(-14*DPR,34*DPR); x.quadraticCurveTo(-18*DPR,-6*DPR,-7*DPR,-14*DPR);
+  x.lineTo(7*DPR,-14*DPR); x.quadraticCurveTo(18*DPR,-6*DPR,14*DPR,34*DPR); x.closePath(); x.fill(); // robe
+  x.fillStyle='#e8ddc8';
+  x.beginPath(); x.arc(0,-22*DPR,9*DPR,0,6.28); x.fill(); // head
+  x.fillStyle='#1a181d';
+  x.beginPath(); x.arc(0,-25*DPR,9.5*DPR,3.4,6.0); x.quadraticCurveTo(10*DPR,-34*DPR,0,-34*DPR); x.fill(); // hair
+  // arm + sparkler
+  const ang = -0.5 + (g.swing>.35 ? -1.2*Math.sin((1-g.swing)*3.14) : Math.sin(g.t*1.6)*.08);
+  x.strokeStyle='#e8ddc8'; x.lineWidth=3.4*DPR; x.lineCap='round';
+  const hx = Math.cos(ang)*30*DPR, hy = Math.sin(ang)*30*DPR - 8*DPR;
+  x.beginPath(); x.moveTo(4*DPR,-6*DPR); x.lineTo(hx,hy); x.stroke();
+  x.strokeStyle='#7a6a55'; x.lineWidth=1.8*DPR;
+  const tx = hx+Math.cos(ang)*26*DPR, ty = hy+Math.sin(ang)*26*DPR;
+  x.beginPath(); x.moveTo(hx,hy); x.lineTo(tx,ty); x.stroke();
+  // spark tip
+  if(g.spark>0){
+    for(let i=0;i<14;i++){
+      const a=rand(0,6.28), r=rand(2,10+14*g.spark)*DPR;
+      x.fillStyle = Math.random()<.6?'#ffd27a':'#fff3d0';
+      x.globalAlpha = rand(.3,1)*g.spark;
+      x.fillRect(tx+Math.cos(a)*r, ty+Math.sin(a)*r, 1.6*DPR, 1.6*DPR);
+    }
+    x.globalAlpha=1;
+    x.fillStyle='#fff6e0'; x.beginPath(); x.arc(tx,ty,(3+4*g.spark)*DPR,0,6.28); x.fill();
+  }
+  x.restore();
+
+  // spirits
+  for(const s of g.spirits){
+    x.save(); x.translate(s.x, s.y+Math.sin(s.bob)*6*DPR);
+    x.globalAlpha=.35; x.fillStyle='#3a3544';
+    x.beginPath(); x.ellipse(0,34*DPR,18*DPR,30*DPR,0,0,6.28); x.fill();
+    x.globalAlpha=1; x.scale(DPR,DPR); masks[s.mask](x);
+    x.restore();
+  }
+  // embers
+  for(const e of g.embers){
+    x.save(); x.translate(e.x,e.y); x.rotate(e.spin);
+    x.fillStyle='#c9552e'; x.beginPath(); x.arc(0,0,e.r,0,6.28); x.fill();
+    x.fillStyle='#ffce8a'; x.beginPath(); x.arc(0,0,e.r*.45,0,6.28); x.fill();
+    x.restore();
+  }
+  for(const p of g.parried){
+    x.fillStyle='#ffd27a'; x.beginPath(); x.arc(p.x,p.y,4.5*DPR,0,6.28); x.fill();
+  }
+  // pickups (fresh sparkler)
+  for(const p of g.pickups){
+    x.save(); x.translate(p.x,p.y);
+    x.strokeStyle='#9a8a70'; x.lineWidth=2.4*DPR;
+    x.beginPath(); x.moveTo(0,-12*DPR); x.lineTo(0,12*DPR); x.stroke();
+    x.fillStyle='#ffd27a'; x.beginPath(); x.arc(0,-14*DPR,4*DPR,0,6.28); x.fill();
+    x.restore();
+  }
+  x.restore();
+
+  // spark meter
+  sparkEl.textContent = Math.round(g.spark*100)+'%';
+  sparkEl.style.color = g.spark>.4 ? '#ffd27a' : '#e06a4a';
+}
+function drawParticles(dt){
+  const g = game;
+  for(let i=g.parts.length-1;i>=0;i--){
+    const p = g.parts[i];
+    p.x+=p.vx*DPR*dt*30; p.y+=p.vy*DPR*dt*30; p.vy+=9*dt; p.life-=dt;
+    if(p.life<=0){ g.parts.splice(i,1); continue; }
+    x.globalAlpha = Math.max(0,p.life); x.fillStyle=p.col;
+    x.fillRect(p.x,p.y,2.2*DPR,2.2*DPR);
+  }
+  x.globalAlpha=1;
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
